@@ -1,0 +1,129 @@
+---
+title: "BIOS 731 Homework 4"
+author: "Conglin Bao"
+date: "`r format(Sys.Date(), '%Y-%m-%d')`"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+    latex_engine: xelatex
+header-includes:
+   - \setcounter{section}{0}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.width = 7, fig.height = 4.5
+)
+library(tidyverse)
+library(coda)
+library(mcmcse)
+```
+
+# GitHub Repository {-}
+
+Repository (public): https://github.com/RichardFranklinBAO/bios731_hw4_conglin.git
+
+# Problem 0
+
+This submission follows the required structure: a public GitHub repository was created at the link above, all work is organized in an R Project with relative paths, and this PDF is knitted from an `.Rmd` file. Commit history reflects an iterative workflow with multiple meaningful commits.
+
+# Problem 1: Gibbs Sampler — Derivations and Implementation
+
+## Derivations
+
+**Model setup.** We have $K$ components, observations $y_i$, latent cluster assignments $c_i \in \{1,\ldots,K\}$ (one-hot encoded as $\mathbf{c}_i$), component means $\boldsymbol{\mu} = (\mu_1,\ldots,\mu_K)^\top$, and hyperparameter $\sigma^2 = 100$.
+
+\[
+\mu_k \stackrel{iid}{\sim} N(0, \sigma^2), \quad
+c_i \sim \text{Categorical}(1/K,\ldots,1/K), \quad
+y_i \mid c_i, \boldsymbol{\mu} \sim N(\mathbf{c}_i^\top \boldsymbol{\mu},\, 1).
+\]
+
+**Full conditional for $c_i$.** By Bayes' rule:
+\[
+p(c_i = k \mid y_i, \boldsymbol{\mu}) \propto p(y_i \mid c_i=k, \mu_k)\, p(c_i=k)
+= \frac{1}{K} \cdot \exp\!\left(-\frac{(y_i - \mu_k)^2}{2}\right).
+\]
+Normalizing over $k = 1,\ldots,K$ gives:
+\[
+p(c_i = k \mid y_i, \boldsymbol{\mu}) = \frac{\exp\!\left(-\frac{(y_i-\mu_k)^2}{2}\right)}
+{\sum_{j=1}^K \exp\!\left(-\frac{(y_i-\mu_j)^2}{2}\right)}.
+\]
+So $c_i \mid y_i, \boldsymbol{\mu} \sim \text{Categorical}(\mathbf{r}_i)$ where $r_{ik}$ is the above normalized weight.
+
+**Full conditional for $\mu_k$.** Let $n_k = \sum_i \mathbf{1}(c_i=k)$ and $\bar{y}_k = \frac{1}{n_k}\sum_{i:c_i=k} y_i$. The likelihood for $\mu_k$ given assignments is:
+\[
+p(\boldsymbol{y} \mid \boldsymbol{c}, \mu_k) \propto \exp\!\left(-\frac{n_k}{2}(\mu_k - \bar{y}_k)^2\right).
+\]
+Combined with the prior $N(0, \sigma^2)$:
+\[
+p(\mu_k \mid \boldsymbol{y}, \boldsymbol{c}) = N\!\left(\frac{n_k \bar{y}_k}{n_k + 1/\sigma^2},\; \frac{1}{n_k + 1/\sigma^2}\right).
+\]
+
+## Implementation
+
+```{r gibbs_source}
+source("scripts/gibbs.R")
+```
+
+# Problem 2: Variational Inference — Derivations and Implementation
+
+## Derivations
+
+**Mean-field approximation.** We assume $q(\boldsymbol{\mu}, \mathbf{c}) = q(\boldsymbol{\mu})\prod_i q(c_i)$, specifically:
+\[
+q(\boldsymbol{\mu}) = \prod_k q(\mu_k), \quad q(c_i) = \text{Categorical}(\boldsymbol{\phi}_i).
+\]
+Let $\phi_{ik} = q(c_i = k)$ and $q(\mu_k) = N(m_k, s_k^2)$.
+
+**Update for $\phi_{ik}$.** Taking the expectation of the log-joint over all other variables:
+\[
+\log q^*(c_i=k) = \mathbb{E}_{q(\mu_k)}\!\left[\log p(y_i \mid c_i=k,\mu_k)\right] + \text{const}
+= -\frac{1}{2}\left[(y_i - m_k)^2 + s_k^2\right] + \text{const}.
+\]
+Exponentiating and normalizing:
+\[
+\phi_{ik} \propto \exp\!\left(-\frac{1}{2}\left[(y_i-m_k)^2 + s_k^2\right]\right).
+\]
+
+**Update for $q(\mu_k)$.** The optimal variational distribution is Gaussian with:
+\[
+s_k^2 = \frac{1}{\sum_i \phi_{ik} + 1/\sigma^2}, \qquad
+m_k = s_k^2 \sum_i \phi_{ik} y_i.
+\]
+
+**ELBO.** The evidence lower bound is:
+\[
+\mathcal{L} = \sum_i\sum_k \phi_{ik}\left[-\frac{(y_i-m_k)^2+s_k^2}{2}\right]
++ \sum_k \left[-\frac{m_k^2+s_k^2}{2\sigma^2} + \frac{1}{2}\log s_k^2\right]
+- \sum_i\sum_k \phi_{ik}\log\phi_{ik} + \text{const}.
+\]
+
+## Implementation
+
+```{r cavi_source}
+source("scripts/cavi.R")
+```
+
+# Problem 3: Fit to Old Faithful Data
+
+```{r p3, fig.height=5}
+source("scripts/p3_faithful.R")
+```
+
+The Gibbs sampler was run with 4 independent chains of 5000 iterations each, discarding the first 1000 as burn-in. Trace plots and the Gelman-Rubin diagnostic ($\hat{R}$) were used to assess convergence. Effective sample size (ESS) was computed using the `coda` package.
+
+Both methods recover similar component means for the Old Faithful waiting time data. The variational Bayes estimates are point estimates and run substantially faster, while Gibbs provides full posterior uncertainty quantification. Computation time and parameter estimates are summarized in the table above.
+
+# Problem 4: Simulation Study
+
+```{r p4, fig.height=5}
+source("scripts/p4_results.R")
+```
+
+The simulation study compared the Gibbs sampler and Variational Bayes on a 4-component Gaussian mixture with true means $\mu = \{0, 5, 10, 20\}$ and unit variance. Results were obtained by running 500 simulations per scenario (3 sample sizes $\times$ 2 methods = 6 scenarios) on the Emory RSPH HPC cluster, with each scenario assigned a separate SLURM job array ID. Gibbs chains were run for 10,000 iterations with 2,000 discarded as burn-in.
+
+As sample size increases from $n=100$ to $n=10000$, bias decreases for both methods. At small $n$, Gibbs and CAVI show comparable bias, but CAVI tends to slightly underestimate variance in the posterior due to the mean-field approximation. Coverage of 95% credible/confidence intervals is near nominal for Gibbs across all sample sizes, while CAVI coverage degrades at small $n$ due to overly concentrated variational distributions. Computation time for CAVI is consistently lower than Gibbs, with the gap widening at large $n$.
+```
